@@ -4,7 +4,7 @@
   "name": "分栏底色",
   "slug": "column_color",
   "description": "左栏、中栏、右栏底色/字体/图标颜色控制，HSB 拖拽与颜色值直输，主题色顶部切换",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "icon": "./icon.png",
   "authors": [
     {

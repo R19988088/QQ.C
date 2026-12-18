@@ -207,6 +207,7 @@ function normalize(raw) {
 let config = normalize(api ? await api.getConfig().catch(() => null) : null);
 let ui = null;
 let saveTimer = null;
+let lastSaveAt = 0;
 
 function getItemFrom(root, path) {
   const parts = path.split(".");
@@ -495,28 +496,56 @@ const GROUPS = [
   },
 ];
 
-function buildCss(cfg) {
-  const parts = [];
-  for (const path of Object.keys(ROLE_CSS)) {
-    if (path === "middle.selectedBg") continue;
-    const it = getItemFrom(cfg, path);
-    if (it && it.enabled) parts.push(ROLE_CSS[path](hsbToHex(it), it));
+// 每个颜色角色单独一个 <style>，修改某一项时只更新对应的那一条规则，避免整张样式表重建
+const STYLE_ORDER = Object.keys(ROLE_CSS).filter((p) => p !== "middle.selectedBg").concat(["middle.selectedBg"]);
+const styleNodes = new Map();
+let styleNodesReady = false;
+
+function getStyleNode(path) {
+  let node = styleNodes.get(path);
+  if (node && node.isConnected) return node;
+  const id = "column-color-" + path.replace(/\./g, "-");
+  let existing = document.getElementById(id);
+  if (!existing) {
+    existing = document.querySelector('style[data-cc-path="' + path + '"]');
   }
-  // 选中会话底色放到最后，单独开启时可以覆盖中栏底色派生的默认高亮
-  const sel = getItemFrom(cfg, "middle.selectedBg");
-  if (sel && sel.enabled) parts.push(ROLE_CSS["middle.selectedBg"](hsbToHex(sel), sel));
-  return parts.join("\n");
+  if (existing) {
+    styleNodes.set(path, existing);
+    return existing;
+  }
+  node = document.createElement("style");
+  node.id = id;
+  node.setAttribute("data-cc-path", path);
+  document.head.appendChild(node);
+  styleNodes.set(path, node);
+  return node;
 }
 
-function applyStyle() {
+function applyStyle(paths) {
   if (!document.head) return;
-  let style = document.getElementById("column-color-style");
-  if (!style) {
-    style = document.createElement("style");
-    style.id = "column-color-style";
-    document.head.appendChild(style);
+  const legacy = document.getElementById("column-color-style");
+  if (legacy) legacy.remove();
+  if (!styleNodesReady) {
+    for (const path of STYLE_ORDER) getStyleNode(path);
+    styleNodesReady = true;
   }
-  style.textContent = buildCss(config);
+  const list = paths && paths.length ? paths : STYLE_ORDER;
+  for (const path of list) {
+    const fn = ROLE_CSS[path];
+    if (!fn) continue;
+    const it = getItemFrom(config, path);
+    const css = it && it.enabled ? fn(hsbToHex(it), it) : "";
+    const node = getStyleNode(path);
+    if (node.textContent !== css) node.textContent = css;
+  }
+}
+
+function diffPaths(prev, next) {
+  const changed = [];
+  for (const path of STYLE_ORDER) {
+    if (JSON.stringify(getItemFrom(prev, path)) !== JSON.stringify(getItemFrom(next, path))) changed.push(path);
+  }
+  return changed;
 }
 
 applyStyle();
@@ -524,20 +553,30 @@ applyStyle();
 if (api && api.onUpdate) {
   api.onUpdate((next) => {
     if (saveTimer !== null) return;
-    config = normalize(next);
-    applyStyle();
-    updateSettingsView();
+    const normalized = normalize(next);
+    const changed = diffPaths(config, normalized);
+    config = normalized;
+    if (changed.length) applyStyle(changed);
+    if (ui) {
+      for (const path of changed) {
+        if (ui.rows.has(path)) syncRow(path);
+      }
+      updatePreview();
+    }
   });
 }
 
+// 拖拽时按 50ms 节流保存；指针抬起时立即 flush 最终值
 function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushSave, 80);
+  if (saveTimer !== null) return;
+  const wait = Math.max(0, 50 - (Date.now() - lastSaveAt));
+  saveTimer = setTimeout(flushSave, wait);
 }
 
 function flushSave() {
-  clearTimeout(saveTimer);
+  if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = null;
+  lastSaveAt = Date.now();
   if (!api || !api.setConfig) return;
   try {
     const result = api.setConfig(JSON.parse(JSON.stringify(config)));
@@ -675,6 +714,13 @@ function settingsCss() {
 .cc-item.is-active {
   border-color: color-mix(in srgb, var(--c) 55%, rgba(128, 128, 128, 0.3));
   background: color-mix(in srgb, var(--c) 8%, rgba(128, 128, 128, 0.04));
+}
+/* 拖拽过程中关闭过渡动画，减少每帧重绘开销 */
+.cc-settings.is-dragging .cc-item,
+.cc-settings.is-dragging .cc-pv-col,
+.cc-settings.is-dragging .cc-pv-row,
+.cc-settings.is-dragging .cc-pv-bubble {
+  transition: none !important;
 }
 .cc-swatch {
   width: 38px;
@@ -965,13 +1011,16 @@ function syncRow(path, skipField) {
   rec.toggle.checked = it.enabled;
   rec.row.classList.toggle("is-active", it.enabled);
   if (skipField !== "hex" && document.activeElement !== rec.hex) {
-    rec.hex.value = hex;
+    if (rec.hex.value !== hex) rec.hex.value = hex;
     rec.hex.classList.remove("is-invalid");
   }
   for (const field of ["h", "s", "b"]) {
     const input = rec[field];
     const editing = document.activeElement === input && !input.readOnly;
-    if (!editing && field !== skipField) input.value = String(it[field]);
+    if (!editing && field !== skipField) {
+      const sv = String(it[field]);
+      if (input.value !== sv) input.value = sv;
+    }
     const num = rec.num[field];
     const max = field === "h" ? 360 : 100;
     const pct = Math.min(1, Math.max(0, it[field] / max)) * 100;
@@ -1071,7 +1120,7 @@ function renderSettings(view) {
         it.enabled = true;
         rec.toggle.checked = true;
       }
-      applyStyle();
+      applyStyle([path]);
       syncRow(path, skipField);
       updatePreview();
       scheduleSave();
@@ -1080,7 +1129,7 @@ function renderSettings(view) {
     rec.toggle.addEventListener("change", () => {
       const it = get();
       it.enabled = rec.toggle.checked;
-      applyStyle();
+      applyStyle([path]);
       syncRow(path);
       updatePreview();
       flushSave();
@@ -1127,6 +1176,34 @@ function renderSettings(view) {
       const sens = field === "h" ? 1 : 0.6;
       let drag = null;
       let lastDown = 0;
+      let dragRaf = 0;
+      let pending = null;
+
+      const applyPending = () => {
+        if (!pending) return;
+        const p = pending;
+        pending = null;
+        const it = get();
+        if (it.h === p.h && it.s === p.s && it.b === p.b && it.enabled) return;
+        it.h = p.h;
+        it.s = p.s;
+        it.b = p.b;
+        if (!it.enabled) {
+          it.enabled = true;
+          rec.toggle.checked = true;
+        }
+        applyStyle([path]);
+        syncRow(path, field);
+        updatePreview();
+        scheduleSave();
+      };
+      const flushDragFrame = () => {
+        if (dragRaf) {
+          cancelAnimationFrame(dragRaf);
+          dragRaf = 0;
+        }
+        applyPending();
+      };
 
       // H / S / B 直接左右拖拽调节；快速双击可临时切换为键盘输入
       numEl.addEventListener("pointerdown", (event) => {
@@ -1142,35 +1219,40 @@ function renderSettings(view) {
         }
         lastDown = now;
         event.preventDefault();
-        drag = { id: event.pointerId, x: event.clientX, start: Number(get()[field]) };
+        const it0 = get();
+        drag = { id: event.pointerId, x: event.clientX, start: Number(it0[field]), h: it0.h, s: it0.s, b: it0.b };
         numEl.classList.add("is-drag");
+        if (ui && ui.root) ui.root.classList.add("is-dragging");
         try { numEl.setPointerCapture(event.pointerId); } catch (error) {}
       });
       numEl.addEventListener("pointermove", (event) => {
         if (!drag || event.pointerId !== drag.id) return;
         const dx = event.clientX - drag.x;
         const v = Math.max(0, Math.min(max, Math.round(drag.start + dx * sens)));
-        const it = get();
-        if (it[field] === v && it.enabled) return;
-        const vals = { h: it.h, s: it.s, b: it.b };
-        vals[field] = v;
-        setColor(vals.h, vals.s, vals.b, field);
+        const next = { h: drag.h, s: drag.s, b: drag.b };
+        next[field] = v;
+        if (pending && pending.h === next.h && pending.s === next.s && pending.b === next.b) return;
+        pending = next;
+        if (!dragRaf) {
+          dragRaf = requestAnimationFrame(() => {
+            dragRaf = 0;
+            applyPending();
+          });
+        }
       });
-      const endDrag = (event) => {
-        if (!drag) return;
+      const finishDrag = (event) => {
         drag = null;
         numEl.classList.remove("is-drag");
-        try { numEl.releasePointerCapture(event.pointerId); } catch (error) {}
+        if (ui && ui.root) ui.root.classList.remove("is-dragging");
+        if (event && event.pointerId !== undefined) {
+          try { numEl.releasePointerCapture(event.pointerId); } catch (error) {}
+        }
+        flushDragFrame();
         flushSave();
       };
-      numEl.addEventListener("pointerup", endDrag);
-      numEl.addEventListener("pointercancel", endDrag);
-      numEl.addEventListener("lostpointercapture", () => {
-        if (!drag) return;
-        drag = null;
-        numEl.classList.remove("is-drag");
-        flushSave();
-      });
+      numEl.addEventListener("pointerup", (event) => { if (drag) finishDrag(event); });
+      numEl.addEventListener("pointercancel", (event) => { if (drag) finishDrag(event); });
+      numEl.addEventListener("lostpointercapture", () => { if (drag) finishDrag(null); });
 
       // 双击数字可临时切换为键盘输入（部分环境 pointerdown 已拦截鼠标事件，这里作为兜底）
       numEl.addEventListener("dblclick", (event) => {
