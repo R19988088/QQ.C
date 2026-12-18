@@ -118,6 +118,48 @@ function hsbToHex(it) {
   return "#" + to2(rgb.r) + to2(rgb.g) + to2(rgb.b);
 }
 
+// 中栏选中行高亮色：由中栏底色派生（不再使用 QQ 默认的蓝色高亮）
+function selectedBgHex(it) {
+  const b = it.b > 55 ? Math.max(0, it.b - 14) : Math.min(100, it.b + 14);
+  const s = Math.min(100, it.s + 8);
+  return hsbToHex({ h: it.h, s, b });
+}
+
+// 解析右侧颜色输入框：支持 #RRGGBB / RRGGBB / #RGB / rgb(r,g,b) / hsb(h,s,b)
+function parseColorInput(raw, allowShort) {
+  const str = String(raw || "").trim();
+  if (!str) return null;
+  let m = /^#?([0-9a-fA-F]{6})$/.exec(str);
+  if (m) {
+    const num = parseInt(m[1], 16);
+    return rgbToHsb((num >> 16) & 255, (num >> 8) & 255, num & 255);
+  }
+  if (allowShort) {
+    m = /^#?([0-9a-fA-F]{3})$/.exec(str);
+    if (m) {
+      const g = m[1];
+      const num = parseInt(g[0] + g[0] + g[1] + g[1] + g[2] + g[2], 16);
+      return rgbToHsb((num >> 16) & 255, (num >> 8) & 255, num & 255);
+    }
+  }
+  m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(str);
+  if (m) {
+    const r = Math.min(255, Number(m[1]));
+    const g = Math.min(255, Number(m[2]));
+    const b = Math.min(255, Number(m[3]));
+    return rgbToHsb(r, g, b);
+  }
+  m = /^hsb\s*\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(str);
+  if (m) {
+    return {
+      h: Math.min(360, Math.max(0, Math.round(Number(m[1])))),
+      s: Math.min(100, Math.max(0, Math.round(Number(m[2])))),
+      b: Math.min(100, Math.max(0, Math.round(Number(m[3])))),
+    };
+  }
+  return null;
+}
+
 function normalize(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const out = {};
@@ -184,7 +226,7 @@ const ROLE_CSS = {
   background-color: ${c} !important;
 }
 `,
-  "middle.bg": (c) => `
+  "middle.bg": (c, it) => `
 .two-col-layout__aside {
   background-color: ${c} !important;
 }
@@ -200,6 +242,16 @@ const ROLE_CSS = {
 .two-col-layout__aside .tab-content,
 .two-col-layout__aside .tab-content__container {
   background-color: transparent !important;
+}
+/* 选中行：QQ 自带的选中背景规则带 !important 且选择器权重较高，这里用更高权重覆盖掉默认蓝色高亮 */
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class],
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class]:hover,
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content,
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content[class],
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content:hover {
+  background: ${selectedBgHex(it)} !important;
+  background-color: ${selectedBgHex(it)} !important;
+  background-image: none !important;
 }
 `,
   "middle.text.name": (c) => `
@@ -431,7 +483,7 @@ function buildCss(cfg) {
   const parts = [];
   for (const path of Object.keys(ROLE_CSS)) {
     const it = getItemFrom(cfg, path);
-    if (it && it.enabled) parts.push(ROLE_CSS[path](hsbToHex(it)));
+    if (it && it.enabled) parts.push(ROLE_CSS[path](hsbToHex(it), it));
   }
   return parts.join("\n");
 }
@@ -494,6 +546,50 @@ function settingsCss() {
 .cc-settings * { box-sizing: border-box; }
 .cc-head h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
 .cc-head p { margin: 0 0 18px; font-size: 13px; line-height: 1.6; opacity: 0.62; }
+.cc-sentinel { height: 0; }
+.cc-tabs-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  margin: 0 -6px 14px;
+  padding: 10px 6px;
+  background: var(--cc-sticky-bg, rgba(247, 247, 247, 0.97));
+}
+.cc-tabs {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--cc-border);
+  background: rgba(128, 128, 128, 0.16);
+}
+.cc-tab {
+  appearance: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.62;
+  font-size: 14px;
+  font-weight: 500;
+  height: 36px;
+  width: 148px;
+  max-width: 28vw;
+  padding: 0 18px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  transition: background-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+.cc-tab:hover { opacity: 0.9; }
+.cc-tab.is-on { background: #4b4b4b; color: #ffffff; opacity: 1; }
 .cc-preview {
   display: flex;
   height: 104px;
@@ -508,11 +604,12 @@ function settingsCss() {
 .cc-pv-logo { font-size: 12px; font-weight: 700; letter-spacing: 0.5px; }
 .cc-pv-dot { width: 24px; height: 24px; border-radius: 7px; background: currentColor; opacity: 0.92; }
 .cc-pv-dot--ring { background: transparent; border: 2px solid currentColor; }
-.cc-pv-middle { flex: 0 0 200px; border-left: 1px solid var(--cc-border); border-right: 1px solid var(--cc-border); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.cc-pv-middle { flex: 0 0 200px; border-left: 1px solid var(--cc-border); border-right: 1px solid var(--cc-border); padding: 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.cc-pv-row { padding: 3px 6px; border-radius: 6px; transition: background-color 0.16s ease; }
 .cc-pv-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cc-pv-name { font-size: 13px; font-weight: 500; }
 .cc-pv-time { font-size: 10px; }
-.cc-pv-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; }
+.cc-pv-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 0; }
 .cc-pv-right { flex: 1 1 auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .cc-pv-title { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
 .cc-pv-bubble { font-size: 11px; padding: 2px 8px; border-radius: 6px; line-height: 1.4; }
@@ -526,6 +623,7 @@ function settingsCss() {
   margin-bottom: 16px;
   background: var(--cc-panel);
 }
+.cc-card[hidden] { display: none !important; }
 .cc-card-title { font-size: 17px; font-weight: 600; margin-bottom: 2px; }
 .cc-card-desc { font-size: 12px; opacity: 0.55; margin-bottom: 12px; }
 .cc-group { margin-top: 10px; }
@@ -553,44 +651,39 @@ function settingsCss() {
   background: color-mix(in srgb, var(--c) 8%, rgba(128, 128, 128, 0.04));
 }
 .cc-swatch {
-  position: relative;
   width: 38px;
   height: 38px;
   border-radius: 9px;
   flex: 0 0 auto;
   border: 1px solid var(--cc-border);
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.28);
-  cursor: pointer;
+  cursor: default;
   overflow: hidden;
 }
-.cc-swatch input[type="color"] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  border: none;
-  padding: 0;
-}
-.cc-item-info { flex: 1 1 150px; min-width: 0; }
+.cc-item-info { flex: 1 1 130px; min-width: 0; }
 .cc-item-name { font-size: 14px; font-weight: 600; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-item-desc { font-size: 11px; opacity: 0.5; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-hsb { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .cc-num {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 32px;
-  padding: 0 5px;
+  height: 38px;
+  padding: 0 6px 7px;
   border-radius: 8px;
   border: 1px solid var(--cc-border);
   background: rgba(255, 255, 255, 0.04);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
-.cc-num:focus-within { border-color: rgba(0, 153, 255, 0.65); }
-.cc-num span { font-size: 10px; font-weight: 700; opacity: 0.45; }
+.cc-num:hover { background: var(--cc-hover); }
+.cc-num.is-drag { border-color: rgba(0, 153, 255, 0.65); background: var(--cc-hover); }
+.cc-num span { font-size: 10px; font-weight: 700; opacity: 0.45; pointer-events: none; }
 .cc-num input {
-  width: 34px;
+  width: 28px;
   border: none;
   background: transparent;
   color: inherit;
@@ -599,12 +692,58 @@ function settingsCss() {
   outline: none;
   padding: 0;
   font-family: ui-monospace, Consolas, "Courier New", monospace;
-  user-select: text;
-  -moz-appearance: textfield;
+  user-select: none;
+  pointer-events: none;
+  cursor: ew-resize;
 }
-.cc-num input::-webkit-outer-spin-button,
-.cc-num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.cc-num i { font-style: normal; font-size: 10px; opacity: 0.4; width: 8px; text-align: left; }
+.cc-num input:not([readonly]) {
+  pointer-events: auto;
+  user-select: text;
+  cursor: text;
+}
+.cc-num i { font-style: normal; font-size: 10px; opacity: 0.4; width: 8px; text-align: left; pointer-events: none; }
+.cc-num-track {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--track, rgba(128, 128, 128, 0.3));
+  pointer-events: none;
+}
+.cc-num-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--p, 0%);
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--thumb, #ffffff);
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  box-sizing: border-box;
+}
+.cc-hex {
+  width: 82px;
+  height: 34px;
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--cc-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 12px;
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  text-align: center;
+  outline: none;
+  user-select: text;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.cc-hex:hover { background: var(--cc-hover); }
+.cc-hex:focus { border-color: rgba(0, 153, 255, 0.65); background: rgba(128, 128, 128, 0.08); }
+.cc-hex.is-invalid { border-color: #e5484d; background: rgba(229, 72, 77, 0.08); }
 .cc-switch {
   position: relative;
   width: 42px;
@@ -648,10 +787,12 @@ function settingsCss() {
   flex: 0 0 auto;
 }
 .cc-reset:hover { background: var(--cc-hover); }
-@media (max-width: 620px) {
-  .cc-item { flex-wrap: wrap; }
+@media (max-width: 660px) {
+  .cc-item { flex-wrap: wrap; row-gap: 8px; }
   .cc-item-info { flex: 1 1 120px; }
-  .cc-hsb { order: 3; width: 100%; justify-content: flex-end; }
+  .cc-hsb { order: 3; }
+  .cc-hex { order: 4; margin-left: auto; }
+  .cc-switch { order: 5; }
 }
 `;
 }
@@ -661,18 +802,26 @@ function itemRowHtml(item) {
   const hex = hsbToHex(it);
   return `
     <div class="cc-item${it.enabled ? " is-active" : ""}" data-path="${item.path}" style="--c:${hex}">
-      <label class="cc-swatch" title="点击打开系统取色器" style="background:${hex}">
-        <input type="color" data-role="native" value="${hex}" aria-label="${item.name}取色器">
-      </label>
+      <div class="cc-swatch" title="颜色预览" style="background:${hex}"></div>
       <div class="cc-item-info">
         <div class="cc-item-name">${item.name}</div>
         <div class="cc-item-desc">${item.desc}</div>
       </div>
       <div class="cc-hsb">
-        <label class="cc-num"><span>H</span><input type="number" data-role="h" min="0" max="360" step="1" value="${it.h}" aria-label="${item.name}色相 H"><i>°</i></label>
-        <label class="cc-num"><span>S</span><input type="number" data-role="s" min="0" max="100" step="1" value="${it.s}" aria-label="${item.name}饱和度 S"><i>%</i></label>
-        <label class="cc-num"><span>B</span><input type="number" data-role="b" min="0" max="100" step="1" value="${it.b}" aria-label="${item.name}亮度 B"><i>%</i></label>
+        <div class="cc-num" data-num="h" title="左右拖拽调节色相，双击可直接输入">
+          <span>H</span><input type="text" inputmode="numeric" readonly data-role="h" value="${it.h}" aria-label="${item.name}色相 H"><i>°</i>
+          <div class="cc-num-track"><div class="cc-num-thumb"></div></div>
+        </div>
+        <div class="cc-num" data-num="s" title="左右拖拽调节饱和度，双击可直接输入">
+          <span>S</span><input type="text" inputmode="numeric" readonly data-role="s" value="${it.s}" aria-label="${item.name}饱和度 S"><i>%</i>
+          <div class="cc-num-track"><div class="cc-num-thumb"></div></div>
+        </div>
+        <div class="cc-num" data-num="b" title="左右拖拽调节亮度，双击可直接输入">
+          <span>B</span><input type="text" inputmode="numeric" readonly data-role="b" value="${it.b}" aria-label="${item.name}亮度 B"><i>%</i>
+          <div class="cc-num-track"><div class="cc-num-thumb"></div></div>
+        </div>
       </div>
+      <input class="cc-hex" type="text" data-role="hex" value="${hex}" maxlength="20" spellcheck="false" autocomplete="off" aria-label="${item.name}颜色数值" title="直接输入颜色值：#RRGGBB、rgb(r,g,b) 或 hsb(h,s,b)">
       <label class="cc-switch" title="启用 / 关闭">
         <input type="checkbox" data-role="toggle" ${it.enabled ? "checked" : ""}>
         <span class="cc-slider"></span>
@@ -689,10 +838,14 @@ function previewHtml() {
         <div class="cc-pv-dot cc-pv-dot--ring" data-pv="leftIcon"></div>
       </div>
       <div class="cc-pv-middle cc-pv-col" data-pv="middleBg">
-        <div class="cc-pv-line"><span class="cc-pv-name" data-pv="midName">会话名称</span><span class="cc-pv-time" data-pv="midTime">12:34</span></div>
-        <div class="cc-pv-sub" data-pv="midSummary">消息摘要预览文字</div>
-        <div class="cc-pv-line"><span class="cc-pv-name" data-pv="midName">群聊名称</span></div>
-        <div class="cc-pv-sub" data-pv="midSummary">另一条消息摘要</div>
+        <div class="cc-pv-row">
+          <div class="cc-pv-line"><span class="cc-pv-name" data-pv="midName">会话名称</span><span class="cc-pv-time" data-pv="midTime">12:34</span></div>
+          <div class="cc-pv-sub" data-pv="midSummary">消息摘要预览文字</div>
+        </div>
+        <div class="cc-pv-row" data-pv="midSelRow">
+          <div class="cc-pv-line"><span class="cc-pv-name" data-pv="midSel">群聊名称</span><span class="cc-pv-time" data-pv="midSel">12:30</span></div>
+          <div class="cc-pv-sub" data-pv="midSel">另一条消息摘要</div>
+        </div>
       </div>
       <div class="cc-pv-right cc-pv-col" data-pv="rightBg">
         <div class="cc-pv-title" data-pv="rightTitle">聊天标题</div>
@@ -704,8 +857,9 @@ function previewHtml() {
 }
 
 function settingsHtml() {
-  const cards = GROUPS.map((col) => `
-    <section class="cc-card">
+  const tabs = GROUPS.map((col, i) => `<button class="cc-tab${i === 0 ? " is-on" : ""}" type="button" data-tab="${col.col}">${col.title}</button>`).join("");
+  const cards = GROUPS.map((col, i) => `
+    <section class="cc-card" data-col="${col.col}"${i === 0 ? "" : " hidden"}>
       <div class="cc-card-title">${col.title}</div>
       <div class="cc-card-desc">${col.subtitle}</div>
       ${col.groups.map((group) => `
@@ -719,12 +873,16 @@ function settingsHtml() {
     <div class="cc-settings">
       <div class="cc-head">
         <h2>分栏底色</h2>
-        <p>左栏、中栏、右栏分别设置底色、字体颜色与图标颜色。颜色数值使用 HSB（H 0–360，S / B 0–100），修改后会立即同步到 QQ 主窗口并自动保存。</p>
+        <p>左栏、中栏、右栏分别设置底色、字体颜色与图标颜色。H / S / B 直接左右拖拽调节（双击可输入数字），右侧输入框可直接填写颜色值（#RRGGBB / rgb(r,g,b) / hsb(h,s,b)），修改后立即同步到 QQ 并自动保存。</p>
       </div>
       ${previewHtml()}
+      <div class="cc-sentinel"></div>
+      <div class="cc-tabs-wrap">
+        <div class="cc-tabs" role="tablist">${tabs}</div>
+      </div>
       ${cards}
       <div class="cc-footer">
-        <span class="cc-tip">每一行右侧开关打开后才会覆盖 QQ 默认颜色，关闭后恢复默认；点击色块也可以用系统取色器选色。</span>
+        <span class="cc-tip">每一行右侧开关打开后才会覆盖 QQ 默认颜色，关闭后恢复默认；中栏底色开启后，选中会话的蓝色高亮也会自动跟随中栏底色。</span>
         <button class="cc-reset" type="button">还原为 QQ 默认</button>
       </div>
     </div>`;
@@ -745,11 +903,24 @@ function updatePreview() {
   setColor("midName", effectiveColor("middle.text.name", "#000000"));
   setColor("midSummary", effectiveColor("middle.text.summary", "#999999"));
   setColor("midTime", effectiveColor("middle.text.time", "#999999"));
+  const midBg = getItemFrom(config, "middle.bg");
+  setBg("midSelRow", midBg && midBg.enabled ? selectedBgHex(midBg) : "#0099ff");
+  setColor("midSel", effectiveColor("middle.text.selected", "#ffffff"));
   setBg("rightBg", effectiveColor("right.bg", "#f2f2f2"));
   setColor("rightTitle", effectiveColor("right.text.title", "#000000"));
   setColor("rightReceived", effectiveColor("right.text.received", "#000000"));
   setColor("rightSent", effectiveColor("right.text.sent", "#ffffff"));
   setColor("rightSecondary", effectiveColor("right.text.secondary", "#999999"));
+}
+
+function numTrack(field, it) {
+  if (field === "h") {
+    return "linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
+  }
+  if (field === "s") {
+    return `linear-gradient(90deg, ${hsbToHex({ h: it.h, s: 0, b: it.b })}, ${hsbToHex({ h: it.h, s: 100, b: it.b })})`;
+  }
+  return `linear-gradient(90deg, #000000, ${hsbToHex({ h: it.h, s: it.s, b: 100 })})`;
 }
 
 function syncRow(path, skipField) {
@@ -761,14 +932,22 @@ function syncRow(path, skipField) {
   const hex = hsbToHex(it);
   rec.row.style.setProperty("--c", hex);
   rec.swatch.style.backgroundColor = hex;
-  rec.native.value = hex;
   rec.toggle.checked = it.enabled;
   rec.row.classList.toggle("is-active", it.enabled);
+  if (skipField !== "hex" && document.activeElement !== rec.hex) {
+    rec.hex.value = hex;
+    rec.hex.classList.remove("is-invalid");
+  }
   for (const field of ["h", "s", "b"]) {
     const input = rec[field];
-    const focused = document.activeElement === input;
-    if (focused || field === skipField) continue;
-    input.value = String(it[field]);
+    const editing = document.activeElement === input && !input.readOnly;
+    if (!editing && field !== skipField) input.value = String(it[field]);
+    const num = rec.num[field];
+    const max = field === "h" ? 360 : 100;
+    const pct = Math.min(1, Math.max(0, it[field] / max)) * 100;
+    num.style.setProperty("--p", pct.toFixed(2) + "%");
+    num.style.setProperty("--track", numTrack(field, it));
+    num.style.setProperty("--thumb", hex);
   }
 }
 
@@ -776,6 +955,30 @@ function updateSettingsView() {
   if (!ui) return;
   for (const path of ui.rows.keys()) syncRow(path);
   updatePreview();
+}
+
+function getScrollParent(el) {
+  let p = el.parentElement;
+  while (p) {
+    const style = getComputedStyle(p);
+    if (/(auto|scroll|overlay)/.test(style.overflowY) && p.scrollHeight > p.clientHeight + 2) return p;
+    p = p.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+function resolveStickyBg(view) {
+  let el = view;
+  while (el) {
+    const bg = getComputedStyle(el).backgroundColor;
+    const m = /^rgba?\(([^)]+)\)$/.exec(bg);
+    if (m) {
+      const parts = m[1].split(",").map((x) => parseFloat(x));
+      if (parts.length < 4 || parts[3] >= 0.9) return bg;
+    }
+    el = el.parentElement;
+  }
+  return "#f7f7f7";
 }
 
 function renderSettings(view) {
@@ -788,6 +991,7 @@ function renderSettings(view) {
   }
   view.innerHTML = settingsHtml();
   const root = view.querySelector(".cc-settings");
+  root.style.setProperty("--cc-sticky-bg", resolveStickyBg(view));
   const rows = new Map();
   const pv = {};
   root.querySelectorAll("[data-pv]").forEach((el) => {
@@ -799,29 +1003,61 @@ function renderSettings(view) {
     const rec = {
       row: rowEl,
       swatch: rowEl.querySelector(".cc-swatch"),
-      native: rowEl.querySelector('[data-role="native"]'),
+      hex: rowEl.querySelector('[data-role="hex"]'),
       h: rowEl.querySelector('[data-role="h"]'),
       s: rowEl.querySelector('[data-role="s"]'),
       b: rowEl.querySelector('[data-role="b"]'),
+      num: {
+        h: rowEl.querySelector('[data-num="h"]'),
+        s: rowEl.querySelector('[data-num="s"]'),
+        b: rowEl.querySelector('[data-num="b"]'),
+      },
       toggle: rowEl.querySelector('[data-role="toggle"]'),
     };
     rows.set(path, rec);
   });
-  ui = { root, rows, pv };
+  const tabs = Array.from(root.querySelectorAll(".cc-tab"));
+  const cards = Array.from(root.querySelectorAll(".cc-card"));
+  const sentinel = root.querySelector(".cc-sentinel");
+  ui = { root, rows, pv, tabs, cards, sentinel, active: "left" };
+
+  const setActive = (col) => {
+    ui.active = col;
+    tabs.forEach((btn) => btn.classList.toggle("is-on", btn.dataset.tab === col));
+    cards.forEach((card) => { card.hidden = card.dataset.col !== col; });
+  };
+
+  for (const btn of tabs) {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.tab === ui.active) return;
+      setActive(btn.dataset.tab);
+      const sp = getScrollParent(root);
+      const isDoc = sp === document.scrollingElement || sp === document.documentElement;
+      const parentTop = isDoc ? 0 : sp.getBoundingClientRect().top;
+      const delta = sentinel.getBoundingClientRect().top - parentTop;
+      if (delta < 0) sp.scrollTop += delta;
+    });
+  }
 
   for (const [path, rec] of rows) {
     const get = () => getItemFrom(config, path);
-    const setColor = (h, s, b) => {
+    const clampField = (field, value) => {
+      const max = field === "h" ? 360 : 100;
+      const n = Number(value);
+      if (!Number.isFinite(n)) return get()[field];
+      return Math.min(max, Math.max(0, Math.round(n)));
+    };
+    const setColor = (h, s, b, skipField) => {
       const it = get();
-      it.h = h;
-      it.s = s;
-      it.b = b;
+      it.h = clampField("h", h);
+      it.s = clampField("s", s);
+      it.b = clampField("b", b);
       if (!it.enabled) {
         it.enabled = true;
         rec.toggle.checked = true;
       }
       applyStyle();
-      syncRow(path);
+      syncRow(path, skipField);
       updatePreview();
       scheduleSave();
     };
@@ -835,47 +1071,123 @@ function renderSettings(view) {
       flushSave();
     });
 
-    rec.native.addEventListener("input", () => {
-      const hsb = hexToHsb(rec.native.value);
-      if (hsb) setColor(hsb.h, hsb.s, hsb.b);
+    // 右侧颜色数值：可直接输入
+    rec.hex.addEventListener("focus", () => {
+      rec.hex.select();
     });
-    rec.native.addEventListener("change", () => {
-      const hsb = hexToHsb(rec.native.value);
-      if (hsb) {
-        const it = get();
-        it.h = hsb.h;
-        it.s = hsb.s;
-        it.b = hsb.b;
-        it.enabled = true;
-        applyStyle();
+    rec.hex.addEventListener("input", () => {
+      const parsed = parseColorInput(rec.hex.value, false);
+      if (!parsed) return;
+      rec.hex.classList.remove("is-invalid");
+      setColor(parsed.h, parsed.s, parsed.b, "hex");
+    });
+    rec.hex.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") rec.hex.blur();
+      else if (event.key === "Escape") {
         syncRow(path);
-        updatePreview();
+        rec.hex.blur();
+      }
+    });
+    rec.hex.addEventListener("blur", () => {
+      const parsed = parseColorInput(rec.hex.value, true);
+      if (parsed) {
+        rec.hex.classList.remove("is-invalid");
+        setColor(parsed.h, parsed.s, parsed.b, "hex");
+        rec.hex.value = hsbToHex(get());
+        syncRow(path);
         flushSave();
+      } else {
+        rec.hex.classList.add("is-invalid");
+        setTimeout(() => {
+          rec.hex.classList.remove("is-invalid");
+          syncRow(path);
+        }, 900);
       }
     });
 
     for (const field of ["h", "s", "b"]) {
       const input = rec[field];
+      const numEl = rec.num[field];
       const max = field === "h" ? 360 : 100;
-      input.addEventListener("input", () => {
-        if (input.value.trim() === "") return;
-        const n = Number(input.value);
-        if (!Number.isFinite(n)) return;
-        const clamped = Math.min(max, Math.max(0, Math.round(n)));
-        const it = get();
-        it[field] = clamped;
-        if (!it.enabled) {
-          it.enabled = true;
-          rec.toggle.checked = true;
+      const sens = field === "h" ? 1 : 0.6;
+      let drag = null;
+      let lastDown = 0;
+
+      // H / S / B 直接左右拖拽调节；快速双击可临时切换为键盘输入
+      numEl.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || !input.readOnly) return;
+        const now = performance.now();
+        if (now - lastDown < 320) {
+          lastDown = 0;
+          event.preventDefault();
+          input.readOnly = false;
+          input.focus();
+          input.select();
+          return;
         }
-        applyStyle();
-        syncRow(path, field);
-        updatePreview();
-        scheduleSave();
+        lastDown = now;
+        event.preventDefault();
+        drag = { id: event.pointerId, x: event.clientX, start: Number(get()[field]) };
+        numEl.classList.add("is-drag");
+        try { numEl.setPointerCapture(event.pointerId); } catch (error) {}
       });
-      input.addEventListener("blur", () => syncRow(path));
+      numEl.addEventListener("pointermove", (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const dx = event.clientX - drag.x;
+        const v = Math.max(0, Math.min(max, Math.round(drag.start + dx * sens)));
+        const it = get();
+        if (it[field] === v && it.enabled) return;
+        const vals = { h: it.h, s: it.s, b: it.b };
+        vals[field] = v;
+        setColor(vals.h, vals.s, vals.b, field);
+      });
+      const endDrag = (event) => {
+        if (!drag) return;
+        drag = null;
+        numEl.classList.remove("is-drag");
+        try { numEl.releasePointerCapture(event.pointerId); } catch (error) {}
+        flushSave();
+      };
+      numEl.addEventListener("pointerup", endDrag);
+      numEl.addEventListener("pointercancel", endDrag);
+      numEl.addEventListener("lostpointercapture", () => {
+        if (!drag) return;
+        drag = null;
+        numEl.classList.remove("is-drag");
+        flushSave();
+      });
+
+      // 双击数字可临时切换为键盘输入（部分环境 pointerdown 已拦截鼠标事件，这里作为兜底）
+      numEl.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        if (!input.readOnly) return;
+        input.readOnly = false;
+        input.focus();
+        input.select();
+      });
+      input.addEventListener("input", () => {
+        if (input.readOnly) return;
+        const raw = input.value.trim();
+        if (!/^\d{1,3}$/.test(raw)) return;
+        const it = get();
+        const vals = { h: it.h, s: it.s, b: it.b };
+        vals[field] = Math.min(max, Math.max(0, Number(raw)));
+        setColor(vals.h, vals.s, vals.b, field);
+      });
+      input.addEventListener("blur", () => {
+        if (input.readOnly) return;
+        input.readOnly = true;
+        syncRow(path);
+        flushSave();
+      });
       input.addEventListener("keydown", (event) => {
+        if (input.readOnly) return;
         if (event.key === "Enter") input.blur();
+        else if (event.key === "Escape") {
+          input.readOnly = true;
+          syncRow(path);
+          input.blur();
+        }
       });
     }
   }
