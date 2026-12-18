@@ -3,8 +3,8 @@
   "type": "extension",
   "name": "分栏底色",
   "slug": "column_color",
-  "description": "分别控制 QQ 左栏、中栏、右栏的背景底色，支持手动开关与实时预览",
-  "version": "0.1.0",
+  "description": "左栏、中栏、右栏分别控制底色、字体颜色与图标颜色，HSB 数值调节，支持手动开关与实时预览",
+  "version": "0.2.0",
   "icon": "./icon.png",
   "authors": [
     {
