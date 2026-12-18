@@ -4,7 +4,7 @@
   "name": "分栏底色",
   "slug": "column_color",
   "description": "按左/中/右分栏设置底色、字体与图标颜色（HSB），并提供滚动条避让等细节调整",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "icon": "./icon.png",
   "authors": [
     {

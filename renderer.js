@@ -531,10 +531,8 @@ const GROUPS = [
 // 非颜色类选项（滚动条避让边缘等）单独生成 CSS
 function scrollbarCss(it) {
   const gap = clampNumber(it.gap, 0, 24, 6);
-  // 原生滚动条（会话列表 / 联系人列表等 q-scroll-view）：用透明右边框把滑块往左推，形成边缘间距
-  const nativeW = 8 + gap;
-  const nativeBase = gap + 1;
-  const nativeHover = Math.max(1, gap - 2);
+  // 聊天栏：QQ 自绘滚动条（.v-scrollbar-*），直接改位置与宽度即可，不占布局
+  // 中栏会话列表：原生滚动条无法既留边距又保住圆角，这里把它藏掉，用自绘的 .cc-sb 覆盖层替代
   return `
 html body .v-list-area .v-scrollbar-track.v-scrollbar-track,
 html body .v-list-area .v-scrollbar-pos.v-scrollbar-pos { right: ${gap}px !important; }
@@ -549,17 +547,168 @@ html body .v-list-area .v-scrollbar-pos.v-scrollbar-pos:hover .v-scrollbar-thumb
   width: 13.5px !important;
   border-radius: 6.75px !important;
 }
-html body .q-scroll-view::-webkit-scrollbar { width: ${nativeW}px !important; }
-html body .q-scroll-view::-webkit-scrollbar-thumb {
-  border: 1px solid transparent !important;
-  border-right: ${nativeBase}px solid transparent !important;
-  border-radius: 12px !important;
-  background-clip: padding-box !important;
+html body .recent-contact-list::-webkit-scrollbar { width: 0 !important; height: 0 !important; }
+.cc-sb {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 24px;
+  z-index: 2147483000;
+  pointer-events: none;
+  display: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
 }
-html body .q-scroll-view::-webkit-scrollbar-thumb:hover {
-  border-right-width: ${nativeHover}px !important;
+.cc-sb.is-on { opacity: 1; }
+.cc-sb__thumb {
+  position: absolute;
+  right: ${gap}px;
+  width: 9px;
+  min-height: 28px;
+  border-radius: 4.5px;
+  background: rgba(0, 0, 0, 0.26);
+  pointer-events: auto;
+  transition: width 0.14s ease, border-radius 0.14s ease, background 0.14s ease;
 }
+.cc-sb__thumb:hover { width: 13.5px; border-radius: 6.75px; background: rgba(0, 0, 0, 0.4); }
+.cc-sb__thumb.is-drag { width: 13.5px; border-radius: 6.75px; background: rgba(0, 0, 0, 0.4); }
 `;
+}
+
+// 中栏自绘滚动条：把原生滚动条隐藏后同步一个固定定位的滑块（不占布局、圆角不会被压扁）
+const sb = { enabled: false, root: null, thumb: null, target: null, drag: null, lastScroll: 0, timer: 0, raf: 0 };
+
+function sbCreate() {
+  if (sb.root && sb.root.isConnected) return;
+  const root = document.createElement("div");
+  root.className = "cc-sb";
+  const thumb = document.createElement("div");
+  thumb.className = "cc-sb__thumb";
+  root.appendChild(thumb);
+  (document.body || document.documentElement).appendChild(root);
+  thumb.addEventListener("pointerdown", sbDown);
+  sb.root = root;
+  sb.thumb = thumb;
+}
+
+function sbTarget() {
+  const el = document.querySelector(".recent-contact-list");
+  if (el && el.__ccSb !== true) {
+    el.__ccSb = true;
+    el.addEventListener("scroll", sbScroll, { passive: true });
+  }
+  return el;
+}
+
+function sbScroll() {
+  sb.lastScroll = Date.now();
+  if (sb.raf) return;
+  sb.raf = requestAnimationFrame(() => {
+    sb.raf = 0;
+    sbUpdate();
+  });
+}
+
+function sbHide(why) {
+  if (!sb.root) return;
+  sb.root.style.display = "none";
+  sb.root.dataset.ccWhy = why;
+}
+
+function sbUpdate() {
+  const el = sb.target;
+  if (!sb.enabled || !el || !el.isConnected || !sb.root) {
+    sbHide("noel");
+    return;
+  }
+  const rect = el.getBoundingClientRect();
+  const sh = el.scrollHeight;
+  const ch = el.clientHeight;
+  if (rect.height < 40 || ch < 40 || sh - ch < 4) {
+    sbHide("small:" + Math.round(rect.height) + ":" + ch + ":" + (sh - ch));
+    return;
+  }
+  const trackH = Math.round(rect.height);
+  const thumbH = Math.max(28, Math.min(trackH, Math.round((ch / sh) * trackH)));
+  const maxTop = trackH - thumbH;
+  const offset = maxTop > 0 ? (el.scrollTop / (sh - ch)) * maxTop : 0;
+  const top = Math.round(rect.top);
+  const st = sb.root.style;
+  st.display = "block";
+  st.top = top + "px";
+  st.height = trackH + "px";
+  st.right = Math.round(window.innerWidth - rect.right) + "px";
+  sb.root.dataset.ccWhy = "ok:" + sh + ":" + ch;
+  const th = sb.thumb.style;
+  th.height = thumbH + "px";
+  th.top = Math.max(0, Math.min(maxTop, Math.round(offset))) + "px";
+}
+
+function sbTick() {
+  if (!sb.enabled) return;
+  const el = sbTarget();
+  sb.target = el;
+  if (!el || !sb.root) {
+    sbHide("tick");
+    return;
+  }
+  sbUpdate();
+  const hot = el.matches(":hover") || sb.root.matches(":hover") || !!sb.drag || Date.now() - sb.lastScroll < 900;
+  sb.root.classList.toggle("is-on", hot);
+  sb.root.style.pointerEvents = "none";
+}
+
+function sbDown(e) {
+  const el = sb.target;
+  if (!el || !sb.root) return;
+  e.preventDefault();
+  sb.drag = {
+    y: e.clientY,
+    top: el.scrollTop,
+    thumbH: sb.thumb.offsetHeight,
+    trackH: sb.root.offsetHeight,
+  };
+  sb.thumb.classList.add("is-drag");
+  try {
+    sb.thumb.setPointerCapture(e.pointerId);
+  } catch (err) {}
+  window.addEventListener("pointermove", sbMove);
+  window.addEventListener("pointerup", sbUp, { once: true });
+}
+
+function sbMove(e) {
+  const d = sb.drag;
+  const el = sb.target;
+  if (!d || !el) return;
+  const maxTop = d.trackH - d.thumbH;
+  if (maxTop <= 0) return;
+  const ratio = (el.scrollHeight - el.clientHeight) / maxTop;
+  el.scrollTop = d.top + (e.clientY - d.y) * ratio;
+}
+
+function sbUp() {
+  sb.drag = null;
+  if (sb.thumb) sb.thumb.classList.remove("is-drag");
+  window.removeEventListener("pointermove", sbMove);
+  sbUpdate();
+}
+
+function sbApply(it) {
+  const on = !!(it && it.enabled);
+  sb.enabled = on;
+  if (!on) {
+    if (sb.root) sb.root.style.display = "none";
+    if (sb.timer) {
+      clearInterval(sb.timer);
+      sb.timer = 0;
+    }
+    return;
+  }
+  if (!document.body) return;
+  sbCreate();
+  sb.target = sbTarget();
+  sbUpdate();
+  if (!sb.timer) sb.timer = setInterval(sbTick, 500);
 }
 
 const EXTRA_CSS = {
@@ -608,6 +757,7 @@ function applyStyle(paths) {
     else continue;
     const node = getStyleNode(path);
     if (node.textContent !== css) node.textContent = css;
+    if (path === "other.scrollbar") sbApply(it);
   }
 }
 
