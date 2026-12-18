@@ -17,6 +17,7 @@ const DEFAULTS = {
   },
   middle: {
     bg: item(false, 0, 0, 100),
+    selectedBg: item(false, 204, 100, 100),
     text: {
       name: item(false, 0, 0, 0),
       summary: item(false, 0, 0, 60),
@@ -103,6 +104,9 @@ function normalize(raw) {
       if (hsb) bgSrc = { enabled: !!colSrc.enabled, h: hsb.h, s: hsb.s, b: hsb.b };
     }
     colOut.bg = normalizeItem(bgSrc, DEFAULTS[col].bg);
+    if (DEFAULTS[col].selectedBg) {
+      colOut.selectedBg = normalizeItem(colSrc.selectedBg, DEFAULTS[col].selectedBg);
+    }
     colOut.icon = normalizeItem(colSrc.icon, DEFAULTS[col].icon);
     if (DEFAULTS[col].text) {
       colOut.text = {};

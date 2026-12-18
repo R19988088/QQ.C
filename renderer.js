@@ -15,6 +15,7 @@ const DEFAULTS = {
   },
   middle: {
     bg: item(false, 0, 0, 100),
+    selectedBg: item(false, 204, 100, 100),
     text: {
       name: item(false, 0, 0, 0),
       summary: item(false, 0, 0, 60),
@@ -118,11 +119,26 @@ function hsbToHex(it) {
   return "#" + to2(rgb.r) + to2(rgb.g) + to2(rgb.b);
 }
 
-// 中栏选中行高亮色：由中栏底色派生（不再使用 QQ 默认的蓝色高亮）
+// 中栏选中行默认高亮色：由中栏底色派生的同色系浅高亮（不再使用 QQ 默认的蓝色高亮）
 function selectedBgHex(it) {
-  const b = it.b > 55 ? Math.max(0, it.b - 14) : Math.min(100, it.b + 14);
-  const s = Math.min(100, it.s + 8);
+  const b = it.b > 55 ? Math.max(0, it.b - 8) : Math.min(100, it.b + 8);
+  const s = Math.min(100, it.s + 5);
   return hsbToHex({ h: it.h, s, b });
+}
+
+// 选中行高亮覆盖规则（权重高于 QQ 自带的选中背景 !important）
+function selectedRowCss(color) {
+  return `
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class],
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class]:hover,
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content,
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content[class],
+html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content:hover {
+  background: ${color} !important;
+  background-color: ${color} !important;
+  background-image: none !important;
+}
+`;
 }
 
 // 解析右侧颜色输入框：支持 #RRGGBB / RRGGBB / #RGB / rgb(r,g,b) / hsb(h,s,b)
@@ -172,6 +188,9 @@ function normalize(raw) {
       if (hsb) bgSrc = { enabled: !!colSrc.enabled, h: hsb.h, s: hsb.s, b: hsb.b };
     }
     colOut.bg = normalizeItem(bgSrc, DEFAULTS[col].bg);
+    if (DEFAULTS[col].selectedBg) {
+      colOut.selectedBg = normalizeItem(colSrc.selectedBg, DEFAULTS[col].selectedBg);
+    }
     colOut.icon = normalizeItem(colSrc.icon, DEFAULTS[col].icon);
     if (DEFAULTS[col].text) {
       colOut.text = {};
@@ -243,17 +262,8 @@ const ROLE_CSS = {
 .two-col-layout__aside .tab-content__container {
   background-color: transparent !important;
 }
-/* 选中行：QQ 自带的选中背景规则带 !important 且选择器权重较高，这里用更高权重覆盖掉默认蓝色高亮 */
-html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class],
-html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class]:hover,
-html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content,
-html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content[class],
-html body .two-col-layout__aside .recent-contact-item.recent-contact-item--selected[class][class] .item__content:hover {
-  background: ${selectedBgHex(it)} !important;
-  background-color: ${selectedBgHex(it)} !important;
-  background-image: none !important;
-}
-`,
+${selectedRowCss(selectedBgHex(it))}`,
+  "middle.selectedBg": (c) => selectedRowCss(c),
   "middle.text.name": (c) => `
 .two-col-layout__aside .recent-contact-item:not(.recent-contact-item--selected) .item__content .main-info .text-ellipsis,
 .two-col-layout__aside .recent-contact-item:not(.recent-contact-item--selected) .item__content .main-info .text-ellipsis span {
@@ -436,14 +446,20 @@ const GROUPS = [
     title: "中栏",
     subtitle: "会话列表 / 联系人列表所在的一列",
     groups: [
-      { title: "底色", items: [{ path: "middle.bg", name: "底色", desc: "中栏背景颜色" }] },
+      {
+        title: "底色",
+        items: [
+          { path: "middle.bg", name: "底色", desc: "中栏背景颜色" },
+          { path: "middle.selectedBg", name: "选中会话底色", desc: "选中会话那一行的背景色（QQ 默认固定为蓝色，可单独指定）" },
+        ],
+      },
       {
         title: "字体颜色",
         items: [
           { path: "middle.text.name", name: "会话名称", desc: "会话列表中的昵称 / 群名" },
           { path: "middle.text.summary", name: "消息摘要", desc: "会话列表中的最新消息预览" },
           { path: "middle.text.time", name: "时间", desc: "会话右侧的时间显示" },
-          { path: "middle.text.selected", name: "选中会话文字", desc: "被选中的会话（蓝色高亮行）内的文字，包含名称 / 摘要 / 时间" },
+          { path: "middle.text.selected", name: "选中会话文字", desc: "被选中的会话行内的文字，包含名称 / 摘要 / 时间" },
           { path: "middle.text.memberCount", name: "群人数", desc: "群名后面的 “(3)” 人数" },
           { path: "middle.text.contactTitle", name: "联系人标题", desc: "联系人页的分组标题与通知标题" },
           { path: "middle.text.contactCount", name: "联系人数量", desc: "联系人分组后面的数量" },
@@ -482,9 +498,13 @@ const GROUPS = [
 function buildCss(cfg) {
   const parts = [];
   for (const path of Object.keys(ROLE_CSS)) {
+    if (path === "middle.selectedBg") continue;
     const it = getItemFrom(cfg, path);
     if (it && it.enabled) parts.push(ROLE_CSS[path](hsbToHex(it), it));
   }
+  // 选中会话底色放到最后，单独开启时可以覆盖中栏底色派生的默认高亮
+  const sel = getItemFrom(cfg, "middle.selectedBg");
+  if (sel && sel.enabled) parts.push(ROLE_CSS["middle.selectedBg"](hsbToHex(sel), sel));
   return parts.join("\n");
 }
 
@@ -882,7 +902,7 @@ function settingsHtml() {
       </div>
       ${cards}
       <div class="cc-footer">
-        <span class="cc-tip">每一行右侧开关打开后才会覆盖 QQ 默认颜色，关闭后恢复默认；中栏底色开启后，选中会话的蓝色高亮也会自动跟随中栏底色。</span>
+        <span class="cc-tip">每一行右侧开关打开后才会覆盖 QQ 默认颜色，关闭后恢复默认；中栏底色开启后选中会话会自动使用同色系浅高亮，想指定具体颜色可单独打开「选中会话底色」。</span>
         <button class="cc-reset" type="button">还原为 QQ 默认</button>
       </div>
     </div>`;
@@ -904,7 +924,11 @@ function updatePreview() {
   setColor("midSummary", effectiveColor("middle.text.summary", "#999999"));
   setColor("midTime", effectiveColor("middle.text.time", "#999999"));
   const midBg = getItemFrom(config, "middle.bg");
-  setBg("midSelRow", midBg && midBg.enabled ? selectedBgHex(midBg) : "#0099ff");
+  const midSelBg = getItemFrom(config, "middle.selectedBg");
+  let pvSelBg = "#0099ff";
+  if (midSelBg && midSelBg.enabled) pvSelBg = hsbToHex(midSelBg);
+  else if (midBg && midBg.enabled) pvSelBg = selectedBgHex(midBg);
+  setBg("midSelRow", pvSelBg);
   setColor("midSel", effectiveColor("middle.text.selected", "#ffffff"));
   setBg("rightBg", effectiveColor("right.bg", "#f2f2f2"));
   setColor("rightTitle", effectiveColor("right.text.title", "#000000"));
