@@ -1,0 +1,24 @@
+{
+  "manifest_version": 4,
+  "type": "extension",
+  "name": "分栏底色",
+  "slug": "column_color",
+  "description": "分别控制 QQ 左栏、中栏、右栏的背景底色，支持手动开关与实时预览",
+  "version": "0.1.0",
+  "icon": "./icon.png",
+  "authors": [
+    {
+      "name": "画画的"
+    }
+  ],
+  "platform": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "injects": {
+    "renderer": "./renderer.js",
+    "main": "./main.js",
+    "preload": "./preload.js"
+  }
+}
