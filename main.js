@@ -46,6 +46,9 @@ const DEFAULTS = {
     },
     icon: item(false, 0, 0, 0),
   },
+  other: {
+    scrollbar: { enabled: false, gap: 6 },
+  },
 };
 
 function clampNumber(value, min, max, fallback) {
@@ -117,6 +120,14 @@ function normalize(raw) {
     }
     out[col] = colOut;
   }
+  const otherSrc = src.other && typeof src.other === "object" ? src.other : {};
+  const barSrc = otherSrc.scrollbar && typeof otherSrc.scrollbar === "object" ? otherSrc.scrollbar : {};
+  out.other = {
+    scrollbar: {
+      enabled: !!barSrc.enabled,
+      gap: clampNumber(barSrc.gap, 0, 24, DEFAULTS.other.scrollbar.gap),
+    },
+  };
   return out;
 }
 

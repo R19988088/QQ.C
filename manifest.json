@@ -3,8 +3,8 @@
   "type": "extension",
   "name": "分栏底色",
   "slug": "column_color",
-  "description": "左栏、中栏、右栏底色/字体/图标颜色控制，HSB 拖拽与颜色值直输，主题色顶部切换",
-  "version": "0.2.4",
+  "description": "按左/中/右分栏设置底色、字体与图标颜色（HSB），并提供滚动条避让等细节调整",
+  "version": "0.3.1",
   "icon": "./icon.png",
   "authors": [
     {

@@ -44,6 +44,9 @@ const DEFAULTS = {
     },
     icon: item(false, 0, 0, 0),
   },
+  other: {
+    scrollbar: { enabled: false, gap: 6 },
+  },
 };
 
 function clampNumber(value, min, max, fallback) {
@@ -201,6 +204,14 @@ function normalize(raw) {
     }
     out[col] = colOut;
   }
+  const otherSrc = src.other && typeof src.other === "object" ? src.other : {};
+  const barSrc = otherSrc.scrollbar && typeof otherSrc.scrollbar === "object" ? otherSrc.scrollbar : {};
+  out.other = {
+    scrollbar: {
+      enabled: !!barSrc.enabled,
+      gap: clampNumber(barSrc.gap, 0, 24, DEFAULTS.other.scrollbar.gap),
+    },
+  };
   return out;
 }
 
@@ -494,10 +505,69 @@ const GROUPS = [
       { title: "图标颜色", items: [{ path: "right.icon", name: "图标颜色", desc: "顶部功能图标与输入框工具栏图标" }] },
     ],
   },
+  {
+    col: "other",
+    title: "其他",
+    subtitle: "不影响配色、但会影响整体观感的小细节，作用于所有分栏",
+    groups: [
+      {
+        title: "滚动条",
+        items: [
+          {
+            path: "other.scrollbar",
+            kind: "number",
+            field: "gap",
+            min: 0,
+            max: 24,
+            name: "滚动条避让边缘",
+            desc: "给窗口边缘留出滚动条间距，鼠标划过滚动条时把它加宽 50%",
+          },
+        ],
+      },
+    ],
+  },
 ];
 
+// 非颜色类选项（滚动条避让边缘等）单独生成 CSS
+function scrollbarCss(it) {
+  const gap = clampNumber(it.gap, 0, 24, 6);
+  // 原生滚动条（会话列表 / 联系人列表等 q-scroll-view）：用透明右边框把滑块往左推，形成边缘间距
+  const nativeW = 8 + gap;
+  const nativeBase = gap + 1;
+  const nativeHover = Math.max(1, gap - 2);
+  return `
+html body .v-list-area .v-scrollbar-track.v-scrollbar-track,
+html body .v-list-area .v-scrollbar-pos.v-scrollbar-pos { right: ${gap}px !important; }
+html body .v-list-area .v-scrollbar-thumb.v-scrollbar-thumb {
+  width: 9px !important;
+  right: 0 !important;
+  border-radius: 4.5px !important;
+  transition: width 0.16s ease, border-radius 0.16s ease, opacity 0.3s ease !important;
+}
+html body .v-list-area .v-scrollbar-track.v-scrollbar-track:hover .v-scrollbar-thumb.v-scrollbar-thumb,
+html body .v-list-area .v-scrollbar-pos.v-scrollbar-pos:hover .v-scrollbar-thumb.v-scrollbar-thumb {
+  width: 13.5px !important;
+  border-radius: 6.75px !important;
+}
+html body .q-scroll-view::-webkit-scrollbar { width: ${nativeW}px !important; }
+html body .q-scroll-view::-webkit-scrollbar-thumb {
+  border: 1px solid transparent !important;
+  border-right: ${nativeBase}px solid transparent !important;
+  border-radius: 12px !important;
+  background-clip: padding-box !important;
+}
+html body .q-scroll-view::-webkit-scrollbar-thumb:hover {
+  border-right-width: ${nativeHover}px !important;
+}
+`;
+}
+
+const EXTRA_CSS = {
+  "other.scrollbar": scrollbarCss,
+};
+
 // 每个颜色角色单独一个 <style>，修改某一项时只更新对应的那一条规则，避免整张样式表重建
-const STYLE_ORDER = Object.keys(ROLE_CSS).filter((p) => p !== "middle.selectedBg").concat(["middle.selectedBg"]);
+const STYLE_ORDER = Object.keys(ROLE_CSS).filter((p) => p !== "middle.selectedBg").concat(["middle.selectedBg", "other.scrollbar"]);
 const styleNodes = new Map();
 let styleNodesReady = false;
 
@@ -531,10 +601,11 @@ function applyStyle(paths) {
   }
   const list = paths && paths.length ? paths : STYLE_ORDER;
   for (const path of list) {
-    const fn = ROLE_CSS[path];
-    if (!fn) continue;
     const it = getItemFrom(config, path);
-    const css = it && it.enabled ? fn(hsbToHex(it), it) : "";
+    let css = "";
+    if (EXTRA_CSS[path]) css = it && it.enabled ? EXTRA_CSS[path](it) : "";
+    else if (ROLE_CSS[path]) css = it && it.enabled ? ROLE_CSS[path](hsbToHex(it), it) : "";
+    else continue;
     const node = getStyleNode(path);
     if (node.textContent !== css) node.textContent = css;
   }
@@ -732,6 +803,11 @@ function settingsCss() {
   cursor: default;
   overflow: hidden;
 }
+.cc-swatch--bar { display: flex; align-items: flex-end; justify-content: flex-end; background: rgba(128, 128, 128, 0.12); }
+.cc-swatch--bar i { display: block; width: 5px; height: 22px; margin: 0 6px 8px 0; border-radius: 3px; background: #a8a8a8; }
+.cc-num--wide { min-width: 138px; }
+.cc-num--wide input { width: 34px; }
+.cc-num i { font-style: normal; font-size: 10px; opacity: 0.45; white-space: nowrap; flex: 0 0 auto; pointer-events: none; }
 .cc-item-info { flex: 1 1 130px; min-width: 0; }
 .cc-item-name { font-size: 14px; font-weight: 600; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-item-desc { font-size: 11px; opacity: 0.5; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -871,6 +947,28 @@ function settingsCss() {
 
 function itemRowHtml(item) {
   const it = getItemFrom(config, item.path);
+  if (item.kind === "number") {
+    const field = item.field || "gap";
+    const value = Number(it && it[field]) || 0;
+    return `
+    <div class="cc-item cc-item--number${it.enabled ? " is-active" : ""}" data-path="${item.path}" data-kind="number" data-field="${field}" style="--c:#a8a8a8">
+      <div class="cc-swatch cc-swatch--bar" title="滚动条示意"><i></i></div>
+      <div class="cc-item-info">
+        <div class="cc-item-name">${item.name}</div>
+        <div class="cc-item-desc">${item.desc}</div>
+      </div>
+      <div class="cc-hsb">
+        <div class="cc-num cc-num--wide" data-num="${field}" title="左右拖拽调节间距，双击可直接输入">
+          <span>间距</span><input type="text" inputmode="numeric" readonly data-role="${field}" value="${value}" aria-label="${item.name}间距"><i>px</i>
+          <div class="cc-num-track"><div class="cc-num-thumb"></div></div>
+        </div>
+      </div>
+      <label class="cc-switch" title="启用 / 关闭">
+        <input type="checkbox" data-role="toggle" ${it.enabled ? "checked" : ""}>
+        <span class="cc-slider"></span>
+      </label>
+    </div>`;
+  }
   const hex = hsbToHex(it);
   return `
     <div class="cc-item${it.enabled ? " is-active" : ""}" data-path="${item.path}" style="--c:${hex}">
@@ -945,7 +1043,7 @@ function settingsHtml() {
     <div class="cc-settings">
       <div class="cc-head">
         <h2>分栏底色</h2>
-        <p>左栏、中栏、右栏分别设置底色、字体颜色与图标颜色。H / S / B 直接左右拖拽调节（双击可输入数字），右侧输入框可直接填写颜色值（#RRGGBB / rgb(r,g,b) / hsb(h,s,b)），修改后立即同步到 QQ 并自动保存。</p>
+        <p>左栏、中栏、右栏分别设置底色、字体颜色与图标颜色。H / S / B 直接左右拖拽调节（双击可输入数字），右侧输入框可直接填写颜色值（#RRGGBB / rgb(r,g,b) / hsb(h,s,b)）；「其他」里可调整滚动条离边缘的间距（鼠标划过时自动加宽 50%）。修改后立即同步到 QQ 并自动保存。</p>
       </div>
       ${previewHtml()}
       <div class="cc-sentinel"></div>
@@ -1005,16 +1103,33 @@ function syncRow(path, skipField) {
   if (!rec) return;
   const it = getItemFrom(config, path);
   if (!it) return;
+  rec.toggle.checked = it.enabled;
+  rec.row.classList.toggle("is-active", it.enabled);
+  if (rec.kind === "number") {
+    const field = rec.fields[0];
+    const pct = Math.min(1, Math.max(0, it[field] / rec.max)) * 100;
+    const num = rec.num[field];
+    if (num) {
+      num.style.setProperty("--p", pct.toFixed(2) + "%");
+      num.style.setProperty("--track", "linear-gradient(90deg, rgba(128,128,128,0.22), rgba(128,128,128,0.72))");
+      num.style.setProperty("--thumb", "#a8a8a8");
+    }
+    const input = rec[field];
+    const editing = document.activeElement === input && !input.readOnly;
+    if (input && !editing && skipField !== field) {
+      const sv = String(it[field]);
+      if (input.value !== sv) input.value = sv;
+    }
+    return;
+  }
   const hex = hsbToHex(it);
   rec.row.style.setProperty("--c", hex);
   rec.swatch.style.backgroundColor = hex;
-  rec.toggle.checked = it.enabled;
-  rec.row.classList.toggle("is-active", it.enabled);
-  if (skipField !== "hex" && document.activeElement !== rec.hex) {
+  if (skipField !== "hex" && rec.hex && document.activeElement !== rec.hex) {
     if (rec.hex.value !== hex) rec.hex.value = hex;
     rec.hex.classList.remove("is-invalid");
   }
-  for (const field of ["h", "s", "b"]) {
+  for (const field of rec.fields) {
     const input = rec[field];
     const editing = document.activeElement === input && !input.readOnly;
     if (!editing && field !== skipField) {
@@ -1064,20 +1179,24 @@ function renderSettings(view) {
   });
   root.querySelectorAll(".cc-item").forEach((rowEl) => {
     const path = rowEl.dataset.path;
+    const kind = rowEl.dataset.kind === "number" ? "number" : "color";
+    let def = {};
+    for (const col of GROUPS) for (const group of col.groups) for (const entry of group.items) if (entry.path === path) def = entry;
+    const fields = kind === "number" ? [def.field || "gap"] : ["h", "s", "b"];
     const rec = {
       row: rowEl,
+      kind,
+      max: def.max || 24,
+      fields,
       swatch: rowEl.querySelector(".cc-swatch"),
       hex: rowEl.querySelector('[data-role="hex"]'),
-      h: rowEl.querySelector('[data-role="h"]'),
-      s: rowEl.querySelector('[data-role="s"]'),
-      b: rowEl.querySelector('[data-role="b"]'),
-      num: {
-        h: rowEl.querySelector('[data-num="h"]'),
-        s: rowEl.querySelector('[data-num="s"]'),
-        b: rowEl.querySelector('[data-num="b"]'),
-      },
+      num: {},
       toggle: rowEl.querySelector('[data-role="toggle"]'),
     };
+    for (const field of fields) {
+      rec[field] = rowEl.querySelector(`[data-role="${field}"]`);
+      rec.num[field] = rowEl.querySelector(`[data-num="${field}"]`);
+    }
     rows.set(path, rec);
   });
   const tabs = Array.from(root.querySelectorAll(".cc-tab"));
@@ -1125,6 +1244,24 @@ function renderSettings(view) {
       updatePreview();
       scheduleSave();
     };
+    const setGap = (value, skipField) => {
+      const it = get();
+      const field = rec.fields[0];
+      const n = Math.min(rec.max, Math.max(0, Math.round(Number(value))));
+      if (!Number.isFinite(n)) return;
+      it[field] = n;
+      if (!it.enabled) {
+        it.enabled = true;
+        rec.toggle.checked = true;
+      }
+      applyStyle([path]);
+      syncRow(path, skipField);
+      scheduleSave();
+    };
+    const commit = (vals, skipField) => {
+      if (rec.kind === "number") setGap(vals[rec.fields[0]], skipField);
+      else setColor(vals.h, vals.s, vals.b, skipField);
+    };
 
     rec.toggle.addEventListener("change", () => {
       const it = get();
@@ -1136,44 +1273,47 @@ function renderSettings(view) {
     });
 
     // 右侧颜色数值：可直接输入
-    rec.hex.addEventListener("focus", () => {
-      rec.hex.select();
-    });
-    rec.hex.addEventListener("input", () => {
-      const parsed = parseColorInput(rec.hex.value, false);
-      if (!parsed) return;
-      rec.hex.classList.remove("is-invalid");
-      setColor(parsed.h, parsed.s, parsed.b, "hex");
-    });
-    rec.hex.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") rec.hex.blur();
-      else if (event.key === "Escape") {
-        syncRow(path);
-        rec.hex.blur();
-      }
-    });
-    rec.hex.addEventListener("blur", () => {
-      const parsed = parseColorInput(rec.hex.value, true);
-      if (parsed) {
+    if (rec.hex) {
+      rec.hex.addEventListener("focus", () => {
+        rec.hex.select();
+      });
+      rec.hex.addEventListener("input", () => {
+        const parsed = parseColorInput(rec.hex.value, false);
+        if (!parsed) return;
         rec.hex.classList.remove("is-invalid");
         setColor(parsed.h, parsed.s, parsed.b, "hex");
-        rec.hex.value = hsbToHex(get());
-        syncRow(path);
-        flushSave();
-      } else {
-        rec.hex.classList.add("is-invalid");
-        setTimeout(() => {
-          rec.hex.classList.remove("is-invalid");
+      });
+      rec.hex.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") rec.hex.blur();
+        else if (event.key === "Escape") {
           syncRow(path);
-        }, 900);
-      }
-    });
+          rec.hex.blur();
+        }
+      });
+      rec.hex.addEventListener("blur", () => {
+        const parsed = parseColorInput(rec.hex.value, true);
+        if (parsed) {
+          rec.hex.classList.remove("is-invalid");
+          setColor(parsed.h, parsed.s, parsed.b, "hex");
+          rec.hex.value = hsbToHex(get());
+          syncRow(path);
+          flushSave();
+        } else {
+          rec.hex.classList.add("is-invalid");
+          setTimeout(() => {
+            rec.hex.classList.remove("is-invalid");
+            syncRow(path);
+          }, 900);
+        }
+      });
+    }
 
-    for (const field of ["h", "s", "b"]) {
+    for (const field of rec.fields) {
       const input = rec[field];
       const numEl = rec.num[field];
-      const max = field === "h" ? 360 : 100;
-      const sens = field === "h" ? 1 : 0.6;
+      const isGap = rec.kind === "number";
+      const max = isGap ? rec.max : field === "h" ? 360 : 100;
+      const sens = isGap ? 0.15 : field === "h" ? 1 : 0.6;
       let drag = null;
       let lastDown = 0;
       let dragRaf = 0;
@@ -1184,18 +1324,13 @@ function renderSettings(view) {
         const p = pending;
         pending = null;
         const it = get();
-        if (it.h === p.h && it.s === p.s && it.b === p.b && it.enabled) return;
-        it.h = p.h;
-        it.s = p.s;
-        it.b = p.b;
-        if (!it.enabled) {
-          it.enabled = true;
-          rec.toggle.checked = true;
+        if (isGap) {
+          if (it[field] === p.value && it.enabled) return;
+          commit(p);
+          return;
         }
-        applyStyle([path]);
-        syncRow(path, field);
-        updatePreview();
-        scheduleSave();
+        if (it.h === p.h && it.s === p.s && it.b === p.b && it.enabled) return;
+        commit(p);
       };
       const flushDragFrame = () => {
         if (dragRaf) {
@@ -1205,7 +1340,7 @@ function renderSettings(view) {
         applyPending();
       };
 
-      // H / S / B 直接左右拖拽调节；快速双击可临时切换为键盘输入
+      // H / S / B / 间距 直接左右拖拽调节；快速双击可临时切换为键盘输入
       numEl.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || !input.readOnly) return;
         const now = performance.now();
@@ -1220,7 +1355,9 @@ function renderSettings(view) {
         lastDown = now;
         event.preventDefault();
         const it0 = get();
-        drag = { id: event.pointerId, x: event.clientX, start: Number(it0[field]), h: it0.h, s: it0.s, b: it0.b };
+        drag = isGap
+          ? { id: event.pointerId, x: event.clientX, start: Number(it0[field]) }
+          : { id: event.pointerId, x: event.clientX, start: Number(it0[field]), h: it0.h, s: it0.s, b: it0.b };
         numEl.classList.add("is-drag");
         if (ui && ui.root) ui.root.classList.add("is-dragging");
         try { numEl.setPointerCapture(event.pointerId); } catch (error) {}
@@ -1229,9 +1366,9 @@ function renderSettings(view) {
         if (!drag || event.pointerId !== drag.id) return;
         const dx = event.clientX - drag.x;
         const v = Math.max(0, Math.min(max, Math.round(drag.start + dx * sens)));
-        const next = { h: drag.h, s: drag.s, b: drag.b };
-        next[field] = v;
-        if (pending && pending.h === next.h && pending.s === next.s && pending.b === next.b) return;
+        const next = isGap ? { value: v } : { h: drag.h, s: drag.s, b: drag.b };
+        if (!isGap) next[field] = v;
+        if (pending && JSON.stringify(pending) === JSON.stringify(next)) return;
         pending = next;
         if (!dragRaf) {
           dragRaf = requestAnimationFrame(() => {
@@ -1266,10 +1403,14 @@ function renderSettings(view) {
         if (input.readOnly) return;
         const raw = input.value.trim();
         if (!/^\d{1,3}$/.test(raw)) return;
-        const it = get();
-        const vals = { h: it.h, s: it.s, b: it.b };
-        vals[field] = Math.min(max, Math.max(0, Number(raw)));
-        setColor(vals.h, vals.s, vals.b, field);
+        const n = Math.min(max, Math.max(0, Number(raw)));
+        if (isGap) commit({ value: n }, field);
+        else {
+          const it = get();
+          const vals = { h: it.h, s: it.s, b: it.b };
+          vals[field] = n;
+          commit(vals, field);
+        }
       });
       input.addEventListener("blur", () => {
         if (input.readOnly) return;
