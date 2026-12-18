@@ -573,7 +573,9 @@ function settingsCss() {
   z-index: 30;
   margin: 0 -6px 14px;
   padding: 10px 6px;
-  background: var(--cc-sticky-bg, rgba(247, 247, 247, 0.97));
+  background: transparent;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
 .cc-tabs {
   display: flex;
@@ -608,8 +610,12 @@ function settingsCss() {
   flex: 0 0 auto;
   transition: background-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
-.cc-tab:hover { opacity: 0.9; }
-.cc-tab.is-on { background: #4b4b4b; color: #ffffff; opacity: 1; }
+.cc-tab:not(.is-on):hover { opacity: 0.9; }
+.cc-tab.is-on {
+  background: var(--global-brand_standard, #0099ff);
+  color: #ffffff;
+  opacity: 1;
+}
 .cc-preview {
   display: flex;
   height: 104px;
@@ -991,20 +997,6 @@ function getScrollParent(el) {
   return document.scrollingElement || document.documentElement;
 }
 
-function resolveStickyBg(view) {
-  let el = view;
-  while (el) {
-    const bg = getComputedStyle(el).backgroundColor;
-    const m = /^rgba?\(([^)]+)\)$/.exec(bg);
-    if (m) {
-      const parts = m[1].split(",").map((x) => parseFloat(x));
-      if (parts.length < 4 || parts[3] >= 0.9) return bg;
-    }
-    el = el.parentElement;
-  }
-  return "#f7f7f7";
-}
-
 function renderSettings(view) {
   const styleId = "column-color-settings-style";
   if (!document.getElementById(styleId)) {
@@ -1015,7 +1007,6 @@ function renderSettings(view) {
   }
   view.innerHTML = settingsHtml();
   const root = view.querySelector(".cc-settings");
-  root.style.setProperty("--cc-sticky-bg", resolveStickyBg(view));
   const rows = new Map();
   const pv = {};
   root.querySelectorAll("[data-pv]").forEach((el) => {
